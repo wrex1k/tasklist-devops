@@ -125,6 +125,20 @@ dist
 # Stores VSCode versions used for testing VSCode extensions
 .vscode-test
 
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log
+crash.*.log
+terraform/.ssh/
+/terraform/main.py
+/terraform/aws-architecture.png
+/terraform/aws-architecture.svg
+
 # pnpm
 .pnpm-store
 

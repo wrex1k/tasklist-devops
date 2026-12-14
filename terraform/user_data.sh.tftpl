@@ -1,0 +1,58 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+exec > /var/log/onpk-bootstrap.log 2>&1
+
+APP_VERSION='${app_version}'
+TOOLS_DIR="$(mktemp -d)"
+trap 'rm -rf "$TOOLS_DIR"' EXIT
+
+dnf install -y docker git tar gzip conntrack-tools socat
+systemctl enable --now docker
+usermod -aG docker ec2-user
+
+MINIKUBE_URL="https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64"
+curl -fsSLo "$TOOLS_DIR/minikube" "$MINIKUBE_URL"
+curl -fsSLo "$TOOLS_DIR/minikube.sha256" "$MINIKUBE_URL.sha256"
+printf '%s  %s\n' "$(awk '{print $1}' "$TOOLS_DIR/minikube.sha256")" "$TOOLS_DIR/minikube" | sha256sum --check -
+install -m 0755 "$TOOLS_DIR/minikube" /usr/local/bin/minikube
+
+KUBECTL_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+curl -fsSLo "$TOOLS_DIR/kubectl" "https://dl.k8s.io/release/$${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+curl -fsSLo "$TOOLS_DIR/kubectl.sha256" "https://dl.k8s.io/release/$${KUBECTL_VERSION}/bin/linux/amd64/kubectl.sha256"
+printf '%s  %s\n' "$(cat "$TOOLS_DIR/kubectl.sha256")" "$TOOLS_DIR/kubectl" | sha256sum --check -
+install -m 0755 "$TOOLS_DIR/kubectl" /usr/local/bin/kubectl
+
+HELM_VERSION="v3.17.3"
+HELM_ARCHIVE="helm-$${HELM_VERSION}-linux-amd64.tar.gz"
+curl -fsSLo "$TOOLS_DIR/$HELM_ARCHIVE" "https://get.helm.sh/$HELM_ARCHIVE"
+curl -fsSLo "$TOOLS_DIR/$HELM_ARCHIVE.sha256sum" "https://get.helm.sh/$HELM_ARCHIVE.sha256sum"
+(cd "$TOOLS_DIR" && sha256sum --check "$HELM_ARCHIVE.sha256sum")
+tar -xzf "$TOOLS_DIR/$HELM_ARCHIVE" -C "$TOOLS_DIR"
+install -m 0755 "$TOOLS_DIR/linux-amd64/helm" /usr/local/bin/helm
+
+git clone --depth 1 --branch main https://github.com/wrex1k/tasklist-devops.git /opt/tasklist
+chown -R ec2-user:ec2-user /opt/tasklist
+
+runuser -l ec2-user -c 'minikube start --driver=docker --cpus=2 --memory=3072 --ports=0.0.0.0:30080:30080'
+runuser -l ec2-user -c 'kubectl wait --for=condition=Ready node/minikube --timeout=10m'
+runuser -l ec2-user -c 'helm upgrade --install tasklist-mongodb /opt/tasklist/charts/mongodb --namespace tasklist --create-namespace --wait --timeout 10m'
+runuser -l ec2-user -c "helm upgrade --install tasklist-backend /opt/tasklist/charts/backend --namespace tasklist --set-string image.tag=$APP_VERSION --wait --timeout 10m"
+runuser -l ec2-user -c "helm upgrade --install tasklist-frontend /opt/tasklist/charts/frontend --namespace tasklist --set-string image.tag=$APP_VERSION --set-string service.type=NodePort --set service.nodePort=30080 --wait --timeout 10m"
+
+for attempt in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:30080/version -o "$TOOLS_DIR/frontend-version.json" &&
+    grep -q "\"version\":\"$APP_VERSION\"" "$TOOLS_DIR/frontend-version.json"; then
+    break
+  fi
+  if [ "$attempt" -eq 60 ]; then
+    echo "Frontend did not become available on NodePort 30080."
+    exit 1
+  fi
+  sleep 10
+done
+
+curl --fail --retry 12 --retry-delay 5 --retry-connrefused http://127.0.0.1:30080/api/info -o "$TOOLS_DIR/backend-info.json"
+grep -q "\"version\":\"$APP_VERSION\"" "$TOOLS_DIR/backend-info.json"
+grep -q '"databaseConnected":true' "$TOOLS_DIR/backend-info.json"
+echo "TaskList $APP_VERSION is ready on NodePort 30080."
