@@ -1,0 +1,78 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: git-clone
+spec:
+  params:
+    - name: repository
+    - name: revision
+  workspaces:
+    - name: source
+  steps:
+    - name: clone
+      image: alpine:3.22
+      script: |
+        #!/bin/sh
+        set -eu
+        apk add --no-cache git
+        git clone "$(params.repository)" "$(workspaces.source.path)/repo"
+        cd "$(workspaces.source.path)/repo"
+        git checkout "$(params.revision)"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: build-image
+spec:
+  params:
+    - name: component
+    - name: image
+  workspaces:
+    - name: source
+  volumes:
+    - name: docker-config
+      secret:
+        secretName: dockerhub-auth
+        items:
+          - key: .dockerconfigjson
+            path: config.json
+  steps:
+    - name: build-and-push
+      image: gcr.io/kaniko-project/executor:v1.23.2
+      command:
+        - /kaniko/executor
+      args:
+        - --context=dir://$(workspaces.source.path)/repo/$(params.component)
+        - --dockerfile=$(workspaces.source.path)/repo/$(params.component)/Dockerfile
+        - --destination=$(params.image)
+      volumeMounts:
+        - name: docker-config
+          mountPath: /kaniko/.docker
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: helm-deploy
+spec:
+  params:
+    - name: version
+  workspaces:
+    - name: source
+  steps:
+    - name: deploy
+      image: alpine/helm:3.17.3
+      workingDir: $(workspaces.source.path)/repo
+      script: |
+        #!/bin/sh
+        set -eu
+
+        helm upgrade --install tasklist-mongodb ./charts/mongodb \
+          -n tasklist --wait --timeout 5m
+
+        helm upgrade --install tasklist-backend ./charts/backend \
+          -n tasklist --set-string image.tag="$(params.version)" \
+          --wait --timeout 5m
+
+        helm upgrade --install tasklist-frontend ./charts/frontend \
+          -n tasklist --set-string image.tag="$(params.version)" \
+          --wait --timeout 5m

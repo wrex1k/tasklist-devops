@@ -1,0 +1,21 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: tasklist-run-
+spec:
+  pipelineRef:
+    name: tasklist
+  taskRunTemplate:
+    serviceAccountName: tasklist-pipeline
+  params:
+    - name: version
+      value: "1.0.1"
+  workspaces:
+    - name: source
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 1Gi

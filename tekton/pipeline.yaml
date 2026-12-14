@@ -1,0 +1,65 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: tasklist
+spec:
+  params:
+    - name: repository
+      default: https://github.com/wrex1k/tasklist-devops.git
+    - name: revision
+      default: main
+    - name: version
+  workspaces:
+    - name: source
+  tasks:
+    - name: clone
+      taskRef:
+        name: git-clone
+      params:
+        - name: repository
+          value: $(params.repository)
+        - name: revision
+          value: $(params.revision)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: build-frontend
+      runAfter:
+        - clone
+      taskRef:
+        name: build-image
+      params:
+        - name: component
+          value: frontend
+        - name: image
+          value: wrex1k/tasklist-frontend:$(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: build-backend
+      runAfter:
+        - build-frontend
+      taskRef:
+        name: build-image
+      params:
+        - name: component
+          value: backend
+        - name: image
+          value: wrex1k/tasklist-backend:$(params.version)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: deploy
+      runAfter:
+        - build-backend
+      taskRef:
+        name: helm-deploy
+      params:
+        - name: version
+          value: $(params.version)
+      workspaces:
+        - name: source
+          workspace: source
