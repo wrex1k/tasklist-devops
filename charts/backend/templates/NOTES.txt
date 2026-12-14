@@ -1,0 +1,6 @@
+Backend deployed successfully.
+Version: {{ .Values.image.tag }}
+Replicas: {{ .Values.replicaCount }}
+
+Internal API:
+http://{{ .Release.Name }}:{{ .Values.service.port }}

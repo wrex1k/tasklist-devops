@@ -1,0 +1,7 @@
+MongoDB deployed successfully.
+
+Internal service:
+{{ .Release.Name }}:{{ .Values.service.port }}
+
+Credentials secret:
+{{ .Release.Name }}-auth

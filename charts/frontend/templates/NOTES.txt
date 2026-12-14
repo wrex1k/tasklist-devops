@@ -1,0 +1,6 @@
+Frontend deployed successfully.
+Version: {{ .Values.image.tag }}
+Replicas: {{ .Values.replicaCount }}
+
+Access the application locally:
+minikube service {{ .Release.Name }} -n {{ .Release.Namespace }} --url
